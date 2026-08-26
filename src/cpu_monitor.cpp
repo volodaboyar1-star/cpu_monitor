@@ -21,6 +21,33 @@ struct CoreKey {
     int coreId = 0;
 };
 
+// Computes load percent in [0.0, 100.0] from a pair of cumulative /proc/stat
+// samples. totalDelta and idleDelta are each independently clamped to 0 to
+// guard against a counter appearing to go backwards (e.g. right after CPU
+// hotplug). That alone does NOT guarantee idleDelta <= totalDelta: if any
+// single *non-idle* field (user/nice/system/irq/softirq/steal) regresses by
+// even one tick between samples while idle/iowait still grows, idleDelta can
+// exceed totalDelta. Previously "totalDelta - idleDelta" was computed
+// directly as uint64_t, so that case silently underflowed and produced
+// nonsensical multi-billion-percent readings. Clamping busyDelta itself
+// fixes this at the source and keeps the result mathematically guaranteed
+// to fall within [0.0, 100.0], matching the documented contract in
+// cpu_monitor.h.
+double computeLoadPercent(const CpuTimes& prev, const CpuTimes& curr) noexcept {
+    const uint64_t prevTotal = prev.total();
+    const uint64_t currTotal = curr.total();
+    const uint64_t prevIdle = prev.idleTotal();
+    const uint64_t currIdle = curr.idleTotal();
+
+    const uint64_t totalDelta = (currTotal > prevTotal) ? (currTotal - prevTotal) : 0;
+    const uint64_t idleDelta = (currIdle > prevIdle) ? (currIdle - prevIdle) : 0;
+    const uint64_t busyDelta = (totalDelta > idleDelta) ? (totalDelta - idleDelta) : 0;
+
+    return (totalDelta == 0)
+        ? 0.0
+        : (100.0 * static_cast<double>(busyDelta) / static_cast<double>(totalDelta));
+}
+
 } // namespace
 
 void CpuMonitor::detectTopology() {
@@ -180,34 +207,12 @@ bool CpuMonitor::sample() noexcept {
 
     // Compute thread load percentages (index 0 is total/aggregate)
     for (std::size_t i = 0; i < currentThreads_.size(); ++i) {
-        const uint64_t prevTotal = previousThreads_[i].total();
-        const uint64_t currTotal = currentThreads_[i].total();
-        const uint64_t prevIdle = previousThreads_[i].idleTotal();
-        const uint64_t currIdle = currentThreads_[i].idleTotal();
-
-        const uint64_t totalDelta = (currTotal > prevTotal) ? (currTotal - prevTotal) : 0;
-        const uint64_t idleDelta = (currIdle > prevIdle) ? (currIdle - prevIdle) : 0;
-
-        threadLoadPercent_[i] = (totalDelta == 0)
-            ? 0.0
-            : (100.0 * static_cast<double>(totalDelta - idleDelta) /
-               static_cast<double>(totalDelta));
+        threadLoadPercent_[i] = computeLoadPercent(previousThreads_[i], currentThreads_[i]);
     }
 
     // Compute physical core load percentages (index 1..physicalCoreCount_)
     for (std::size_t c = 1; c <= physicalCoreCount_; ++c) {
-        const uint64_t prevTotal = previousCores_[c].total();
-        const uint64_t currTotal = currentCores_[c].total();
-        const uint64_t prevIdle = previousCores_[c].idleTotal();
-        const uint64_t currIdle = currentCores_[c].idleTotal();
-
-        const uint64_t totalDelta = (currTotal > prevTotal) ? (currTotal - prevTotal) : 0;
-        const uint64_t idleDelta = (currIdle > prevIdle) ? (currIdle - prevIdle) : 0;
-
-        physicalCoreLoadPercent_[c] = (totalDelta == 0)
-            ? 0.0
-            : (100.0 * static_cast<double>(totalDelta - idleDelta) /
-               static_cast<double>(totalDelta));
+        physicalCoreLoadPercent_[c] = computeLoadPercent(previousCores_[c], currentCores_[c]);
     }
 
     previousThreads_ = currentThreads_;

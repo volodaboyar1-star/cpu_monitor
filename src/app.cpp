@@ -162,7 +162,7 @@ int Application::run() {
               << "  - Logical threads: " << threadCount_ << "\n"
               << "  - Physical cores:  " << monitor_.physicalCoreCount() << "\n"
               << "  - Active mode:     "
-              << (currentMode_ == MonitorMode::Threads ? "Threads" : "Physical Cores") << "\n";
+              << (currentMode_.load() == MonitorMode::Threads ? "Threads" : "Physical Cores") << "\n";
     if (options_.periodicLoggingEnabled) {
         std::cout << "Logging a snapshot every " << options_.intervalSeconds
                   << "s to '" << options_.outputFilePath << "'.\n";
@@ -170,35 +170,45 @@ int Application::run() {
     std::cout << "Commands: [p] print, [t] threads mode, [c] cores mode, [q] quit\n> " << std::flush;
 
     char cmdBuf[64];
-    while (true) {
+    bool shouldQuit = false;
+    while (!shouldQuit) {
         const ssize_t n = ::read(STDIN_FILENO, cmdBuf, sizeof(cmdBuf) - 1);
         if (n <= 0) {
             break; // EOF or error on stdin: shut down
         }
         cmdBuf[n] = '\0';
 
-        char command = '\0';
-        for (ssize_t i = 0; i < n; ++i) {
-            if (std::isspace(static_cast<unsigned char>(cmdBuf[i])) == 0) {
-                command = cmdBuf[i];
-                break;
+        // A single read() can return several queued commands at once (piped
+        // input, a fast paste, or just quick typing) -- process every
+        // non-whitespace byte in this chunk as its own command instead of
+        // only the first and discarding the rest.
+        bool anyCommand = false;
+        for (ssize_t i = 0; i < n && !shouldQuit; ++i) {
+            const char command = cmdBuf[i];
+            if (std::isspace(static_cast<unsigned char>(command)) != 0) {
+                continue;
             }
-        }
+            anyCommand = true;
 
-        if (command == 'q' || command == 'Q') {
-            break;
-        } else if (command == 'p' || command == 'P') {
-            printLoadToStdout();
-        } else if (command == 't' || command == 'T') {
-            currentMode_ = MonitorMode::Threads;
-            printLoadToStdout();
-        } else if (command == 'c' || command == 'C') {
-            currentMode_ = MonitorMode::Cores;
-            printLoadToStdout();
-        } else if (command != '\0') {
-            std::cout << "Unknown command. Commands: [p] print, [t] threads mode, [c] cores mode, [q] quit.\n";
+            if (command == 'q' || command == 'Q') {
+                shouldQuit = true;
+                break;
+            } else if (command == 'p' || command == 'P') {
+                printLoadToStdout();
+            } else if (command == 't' || command == 'T') {
+                currentMode_ = MonitorMode::Threads;
+                printLoadToStdout();
+            } else if (command == 'c' || command == 'C') {
+                currentMode_ = MonitorMode::Cores;
+                printLoadToStdout();
+            } else {
+                std::cout << "Unknown command. Commands: [p] print, [t] threads mode, [c] cores mode, [q] quit.\n";
+            }
+            std::cout << "> " << std::flush;
         }
-        std::cout << "> " << std::flush;
+        if (!anyCommand && !shouldQuit) {
+            std::cout << "> " << std::flush; // blank line: just re-print the prompt
+        }
     }
 
     return EXIT_SUCCESS;
@@ -348,7 +358,7 @@ void Application::printLoadToStdout() {
     checkAndWriteAnomalyLog();
 
     int length = 0;
-    formatSnapshot(/*forStdout=*/true, currentMode_, length);
+    formatSnapshot(/*forStdout=*/true, currentMode_.load(), length);
     if (length > 0) {
         const ssize_t written =
             ::write(STDOUT_FILENO, lineBuffer_.data(), static_cast<std::size_t>(length));
@@ -364,7 +374,7 @@ void Application::writeSnapshotToFile() {
     checkAndWriteAnomalyLog();
 
     int length = 0;
-    const MonitorMode logMode = options_.explicitModeSpecified ? options_.mode : currentMode_;
+    const MonitorMode logMode = options_.explicitModeSpecified ? options_.mode : currentMode_.load();
     formatSnapshot(/*forStdout=*/false, logMode, length);
     if (length > 0 && outputFd_.valid()) {
         const ssize_t written =
