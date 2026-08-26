@@ -2,6 +2,7 @@
 bazel-*
 .bazelrc.local
 .bazelrc.user
+MODULE.bazel.lock
 
 # Compiled binaries
 cpu_load_monitor
