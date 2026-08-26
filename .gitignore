@@ -1,0 +1,41 @@
+# Bazel build outputs and symlinks
+bazel-*
+.bazelrc.local
+.bazelrc.user
+
+# Compiled binaries
+cpu_load_monitor
+cpu_load_monitor.exe
+cpu_monitor_test
+cpu_monitor_test.exe
+
+# Object files & libraries
+*.o
+*.obj
+*.so
+*.dylib
+*.dll
+*.a
+*.lib
+
+# Logs & monitoring output files
+*.log
+
+# Python cache (from scripts/stress_generator.py)
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# IDE, editor & OS settings
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Temporary & backup files
+*.tmp
+*.bak
