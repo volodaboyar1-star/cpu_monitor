@@ -14,12 +14,40 @@ namespace cpumon {
 
 namespace {
 constexpr const char* kProcStatPath = "/proc/stat";
-constexpr std::size_t kReadBufferSize = 32 * 1024;
+constexpr std::size_t kBaseStatBufferSize = 64 * 1024;
+constexpr std::size_t kBytesPerThreadStat = 256;
 
 struct CoreKey {
     int packageId = 0;
     int coreId = 0;
 };
+
+// Computes load percent in [0.0, 100.0] from a pair of cumulative /proc/stat
+// samples. totalDelta and idleDelta are each independently clamped to 0 to
+// guard against a counter appearing to go backwards (e.g. right after CPU
+// hotplug). That alone does NOT guarantee idleDelta <= totalDelta: if any
+// single *non-idle* field (user/nice/system/irq/softirq/steal) regresses by
+// even one tick between samples while idle/iowait still grows, idleDelta can
+// exceed totalDelta. Previously "totalDelta - idleDelta" was computed
+// directly as uint64_t, so that case silently underflowed and produced
+// nonsensical multi-billion-percent readings. Clamping busyDelta itself
+// fixes this at the source and keeps the result mathematically guaranteed
+// to fall within [0.0, 100.0], matching the documented contract in
+// cpu_monitor.h.
+double computeLoadPercent(const CpuTimes& prev, const CpuTimes& curr) noexcept {
+    const uint64_t prevTotal = prev.total();
+    const uint64_t currTotal = curr.total();
+    const uint64_t prevIdle = prev.idleTotal();
+    const uint64_t currIdle = curr.idleTotal();
+
+    const uint64_t totalDelta = (currTotal > prevTotal) ? (currTotal - prevTotal) : 0;
+    const uint64_t idleDelta = (currIdle > prevIdle) ? (currIdle - prevIdle) : 0;
+    const uint64_t busyDelta = (totalDelta > idleDelta) ? (totalDelta - idleDelta) : 0;
+
+    return (totalDelta == 0)
+        ? 0.0
+        : (100.0 * static_cast<double>(busyDelta) / static_cast<double>(totalDelta));
+}
 
 } // namespace
 
@@ -88,7 +116,7 @@ CpuMonitor::CpuMonitor(std::size_t threadCount)
       previousThreads_(threadCount + 1),
       currentThreads_(threadCount + 1),
       threadLoadPercent_(threadCount + 1, 0.0),
-      readBuffer_(kReadBufferSize, '\0') {
+      readBuffer_(std::max(kBaseStatBufferSize, threadCount * kBytesPerThreadStat + kBaseStatBufferSize), '\0') {
     if (threadCount == 0) {
         throw std::invalid_argument("CpuMonitor: thread count must be at least 1");
     }
@@ -124,12 +152,25 @@ bool CpuMonitor::sample() noexcept {
         return false;
     }
 
-    ssize_t bytesRead = ::read(fd, readBuffer_.data(), readBuffer_.size() - 1);
+    std::size_t totalBytesRead = 0;
+    while (totalBytesRead < readBuffer_.size() - 1) {
+        const ssize_t n = ::read(fd, readBuffer_.data() + totalBytesRead,
+                                 readBuffer_.size() - 1 - totalBytesRead);
+        if (n < 0) {
+            ::close(fd);
+            return false;
+        }
+        if (n == 0) {
+            break; // EOF
+        }
+        totalBytesRead += static_cast<std::size_t>(n);
+    }
     ::close(fd);
-    if (bytesRead <= 0) {
+
+    if (totalBytesRead == 0) {
         return false;
     }
-    readBuffer_[static_cast<std::size_t>(bytesRead)] = '\0';
+    readBuffer_[totalBytesRead] = '\0';
 
     std::size_t threadLinesFound = 0;
     char* cursor = readBuffer_.data();
@@ -180,34 +221,12 @@ bool CpuMonitor::sample() noexcept {
 
     // Compute thread load percentages (index 0 is total/aggregate)
     for (std::size_t i = 0; i < currentThreads_.size(); ++i) {
-        const uint64_t prevTotal = previousThreads_[i].total();
-        const uint64_t currTotal = currentThreads_[i].total();
-        const uint64_t prevIdle = previousThreads_[i].idleTotal();
-        const uint64_t currIdle = currentThreads_[i].idleTotal();
-
-        const uint64_t totalDelta = (currTotal > prevTotal) ? (currTotal - prevTotal) : 0;
-        const uint64_t idleDelta = (currIdle > prevIdle) ? (currIdle - prevIdle) : 0;
-
-        threadLoadPercent_[i] = (totalDelta == 0)
-            ? 0.0
-            : (100.0 * static_cast<double>(totalDelta - idleDelta) /
-               static_cast<double>(totalDelta));
+        threadLoadPercent_[i] = computeLoadPercent(previousThreads_[i], currentThreads_[i]);
     }
 
     // Compute physical core load percentages (index 1..physicalCoreCount_)
     for (std::size_t c = 1; c <= physicalCoreCount_; ++c) {
-        const uint64_t prevTotal = previousCores_[c].total();
-        const uint64_t currTotal = currentCores_[c].total();
-        const uint64_t prevIdle = previousCores_[c].idleTotal();
-        const uint64_t currIdle = currentCores_[c].idleTotal();
-
-        const uint64_t totalDelta = (currTotal > prevTotal) ? (currTotal - prevTotal) : 0;
-        const uint64_t idleDelta = (currIdle > prevIdle) ? (currIdle - prevIdle) : 0;
-
-        physicalCoreLoadPercent_[c] = (totalDelta == 0)
-            ? 0.0
-            : (100.0 * static_cast<double>(totalDelta - idleDelta) /
-               static_cast<double>(totalDelta));
+        physicalCoreLoadPercent_[c] = computeLoadPercent(previousCores_[c], currentCores_[c]);
     }
 
     previousThreads_ = currentThreads_;

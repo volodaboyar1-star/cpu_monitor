@@ -52,7 +52,11 @@ private:
 
     AppState state_;
     CliOptions options_;
-    MonitorMode currentMode_;
+    // Written by the main thread on 't'/'c' commands, read by the periodic
+    // logger thread in writeSnapshotToFile() when no explicit --mode was
+    // given at launch. monitorMutex_ only guards monitor_/the format
+    // buffers, not this field, so it needs its own synchronization.
+    std::atomic<MonitorMode> currentMode_;
     std::size_t threadCount_;
 
     CpuMonitor monitor_;
