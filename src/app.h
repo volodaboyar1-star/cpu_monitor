@@ -17,6 +17,7 @@ struct CliOptions {
     bool periodicLoggingEnabled = false;
     unsigned intervalSeconds = 0;
     std::string outputFilePath;
+    std::string anomalyFilePath = "anomalies.log";
     MonitorMode mode = MonitorMode::Threads;
     bool explicitModeSpecified = false;
 };
@@ -31,27 +32,6 @@ void printUsage(const char* programName);
 enum class AppState { Init, Run };
 
 // Top-level application state machine.
-//
-// Init state (the constructor):
-//   - parses CLI arguments
-//   - queries the number of CPU execution threads (sysconf)
-//   - constructs the CpuMonitor, sizing all buffers to match hardware
-//   - if periodic file logging was requested, opens the output file
-//   - pre-allocates line-formatting buffer
-//   All dynamic allocation happens here. On success, state_ becomes AppState::Run automatically.
-//
-// Run state (run()):
-//   - starts the periodic-logging thread, if enabled
-//   - reads commands from stdin in a loop:
-//       'p' prints current load in active mode
-//       't' switches to thread-level monitoring and prints load
-//       'c' switches to physical-core-level monitoring and prints load
-//       'q' quits
-//   - the periodic-logging thread independently wakes up every N
-//     seconds and appends a snapshot to the output file
-//   Neither the command loop nor the periodic-logging thread performs
-//   any dynamic allocation in steady state: load lines are formatted
-//   with snprintf into a pre-sized buffer and emitted with write(2).
 class Application {
 public:
     Application(int argc, char** argv);
@@ -68,6 +48,7 @@ private:
     void periodicLoggerThreadFunc();
     void writeSnapshotToFile();
     void formatSnapshot(bool forStdout, MonitorMode mode, int& outLength);
+    void checkAndWriteAnomalyLog();
 
     AppState state_;
     CliOptions options_;
@@ -77,7 +58,8 @@ private:
     CpuMonitor monitor_;
     std::mutex monitorMutex_; // guards monitor_ across the main and logger threads
 
-    FileDescriptor outputFd_;  // opened in Init, only if periodic logging is enabled
+    FileDescriptor outputFd_;   // opened in Init, only if periodic logging is enabled
+    FileDescriptor anomalyFd_;  // separate file descriptor for anomaly logging
 
     std::thread loggerThread_;
     std::mutex cvMutex_;
@@ -87,6 +69,7 @@ private:
     // Fixed-capacity scratch buffer sized in Init, reused (never reallocated)
     // by both printLoadToStdout() and writeSnapshotToFile().
     std::vector<char> lineBuffer_;
+    std::vector<char> anomalyBuffer_;
 };
 
 } // namespace cpumon
