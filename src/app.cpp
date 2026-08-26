@@ -223,11 +223,19 @@ void Application::formatSnapshot(bool forStdout, MonitorMode mode, int& outLengt
             offset = std::snprintf(lineBuffer_.data(), lineBuffer_.size(),
                                    "---- CPU load (Logical Threads: %zu) ----\nTotal: %.2f%%\n",
                                    threadCount_, monitor_.totalLoadPercent());
-            for (std::size_t i = 0; i < threadCount_ && offset > 0; ++i) {
+            if (offset < 0 || static_cast<std::size_t>(offset) >= lineBuffer_.size()) {
+                outLength = (offset > 0) ? static_cast<int>(lineBuffer_.size() - 1) : 0;
+                return;
+            }
+            for (std::size_t i = 0; i < threadCount_; ++i) {
+                const std::size_t rem = lineBuffer_.size() - static_cast<std::size_t>(offset);
                 const int written = std::snprintf(
-                    lineBuffer_.data() + offset, lineBuffer_.size() - static_cast<std::size_t>(offset),
+                    lineBuffer_.data() + offset, rem,
                     "Thread %zu: %.2f%%\n", i, monitor_.threadLoadPercent(i));
-                if (written < 0) break;
+                if (written < 0 || static_cast<std::size_t>(written) >= rem) {
+                    offset = static_cast<int>(lineBuffer_.size() - 1);
+                    break;
+                }
                 offset += written;
             }
         } else {
@@ -235,11 +243,19 @@ void Application::formatSnapshot(bool forStdout, MonitorMode mode, int& outLengt
             offset = std::snprintf(lineBuffer_.data(), lineBuffer_.size(),
                                    "---- CPU load (Physical Cores: %zu) ----\nTotal: %.2f%%\n",
                                    pCores, monitor_.totalLoadPercent());
-            for (std::size_t c = 0; c < pCores && offset > 0; ++c) {
+            if (offset < 0 || static_cast<std::size_t>(offset) >= lineBuffer_.size()) {
+                outLength = (offset > 0) ? static_cast<int>(lineBuffer_.size() - 1) : 0;
+                return;
+            }
+            for (std::size_t c = 0; c < pCores; ++c) {
+                const std::size_t rem = lineBuffer_.size() - static_cast<std::size_t>(offset);
                 const int written = std::snprintf(
-                    lineBuffer_.data() + offset, lineBuffer_.size() - static_cast<std::size_t>(offset),
+                    lineBuffer_.data() + offset, rem,
                     "Core %zu: %.2f%%\n", c, monitor_.physicalCoreLoadPercent(c));
-                if (written < 0) break;
+                if (written < 0 || static_cast<std::size_t>(written) >= rem) {
+                    offset = static_cast<int>(lineBuffer_.size() - 1);
+                    break;
+                }
                 offset += written;
             }
         }
@@ -253,22 +269,38 @@ void Application::formatSnapshot(bool forStdout, MonitorMode mode, int& outLengt
         if (mode == MonitorMode::Threads) {
             offset = std::snprintf(lineBuffer_.data(), lineBuffer_.size(), "[%s] Total: %.2f%%",
                                    timeBuf, monitor_.totalLoadPercent());
-            for (std::size_t i = 0; i < threadCount_ && offset > 0; ++i) {
+            if (offset < 0 || static_cast<std::size_t>(offset) >= lineBuffer_.size()) {
+                outLength = (offset > 0) ? static_cast<int>(lineBuffer_.size() - 1) : 0;
+                return;
+            }
+            for (std::size_t i = 0; i < threadCount_; ++i) {
+                const std::size_t rem = lineBuffer_.size() - static_cast<std::size_t>(offset);
                 const int written = std::snprintf(
-                    lineBuffer_.data() + offset, lineBuffer_.size() - static_cast<std::size_t>(offset),
+                    lineBuffer_.data() + offset, rem,
                     " Thread%zu:%.2f%%", i, monitor_.threadLoadPercent(i));
-                if (written < 0) break;
+                if (written < 0 || static_cast<std::size_t>(written) >= rem) {
+                    offset = static_cast<int>(lineBuffer_.size() - 1);
+                    break;
+                }
                 offset += written;
             }
         } else {
             const std::size_t pCores = monitor_.physicalCoreCount();
             offset = std::snprintf(lineBuffer_.data(), lineBuffer_.size(), "[%s] Total: %.2f%%",
                                    timeBuf, monitor_.totalLoadPercent());
-            for (std::size_t c = 0; c < pCores && offset > 0; ++c) {
+            if (offset < 0 || static_cast<std::size_t>(offset) >= lineBuffer_.size()) {
+                outLength = (offset > 0) ? static_cast<int>(lineBuffer_.size() - 1) : 0;
+                return;
+            }
+            for (std::size_t c = 0; c < pCores; ++c) {
+                const std::size_t rem = lineBuffer_.size() - static_cast<std::size_t>(offset);
                 const int written = std::snprintf(
-                    lineBuffer_.data() + offset, lineBuffer_.size() - static_cast<std::size_t>(offset),
+                    lineBuffer_.data() + offset, rem,
                     " Core%zu:%.2f%%", c, monitor_.physicalCoreLoadPercent(c));
-                if (written < 0) break;
+                if (written < 0 || static_cast<std::size_t>(written) >= rem) {
+                    offset = static_cast<int>(lineBuffer_.size() - 1);
+                    break;
+                }
                 offset += written;
             }
         }
@@ -314,26 +346,37 @@ void Application::checkAndWriteAnomalyLog() {
         int offset = std::snprintf(anomalyBuffer_.data(), anomalyBuffer_.size(),
                                    "[%s] [ANOMALY DETECTED] Total: %.2f%%",
                                    timeBuf, monitor_.totalLoadPercent());
+        if (offset < 0 || static_cast<std::size_t>(offset) >= anomalyBuffer_.size()) {
+            return;
+        }
 
-        for (std::size_t i = 0; i < threadCount_ && offset > 0; ++i) {
+        for (std::size_t i = 0; i < threadCount_; ++i) {
             const double val = monitor_.threadLoadPercent(i);
             if (val > 100.0 || val < 0.0) {
+                const std::size_t rem = anomalyBuffer_.size() - static_cast<std::size_t>(offset);
                 const int written = std::snprintf(
-                    anomalyBuffer_.data() + offset, anomalyBuffer_.size() - static_cast<std::size_t>(offset),
+                    anomalyBuffer_.data() + offset, rem,
                     " Thread%zu:%.2f%%", i, val);
-                if (written < 0) break;
+                if (written < 0 || static_cast<std::size_t>(written) >= rem) {
+                    offset = static_cast<int>(anomalyBuffer_.size() - 1);
+                    break;
+                }
                 offset += written;
             }
         }
 
         const std::size_t pCores = monitor_.physicalCoreCount();
-        for (std::size_t c = 0; c < pCores && offset > 0; ++c) {
+        for (std::size_t c = 0; c < pCores; ++c) {
             const double val = monitor_.physicalCoreLoadPercent(c);
             if (val > 100.0 || val < 0.0) {
+                const std::size_t rem = anomalyBuffer_.size() - static_cast<std::size_t>(offset);
                 const int written = std::snprintf(
-                    anomalyBuffer_.data() + offset, anomalyBuffer_.size() - static_cast<std::size_t>(offset),
+                    anomalyBuffer_.data() + offset, rem,
                     " Core%zu:%.2f%%", c, val);
-                if (written < 0) break;
+                if (written < 0 || static_cast<std::size_t>(written) >= rem) {
+                    offset = static_cast<int>(anomalyBuffer_.size() - 1);
+                    break;
+                }
                 offset += written;
             }
         }

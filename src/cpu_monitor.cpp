@@ -14,7 +14,8 @@ namespace cpumon {
 
 namespace {
 constexpr const char* kProcStatPath = "/proc/stat";
-constexpr std::size_t kReadBufferSize = 32 * 1024;
+constexpr std::size_t kBaseStatBufferSize = 64 * 1024;
+constexpr std::size_t kBytesPerThreadStat = 256;
 
 struct CoreKey {
     int packageId = 0;
@@ -115,7 +116,7 @@ CpuMonitor::CpuMonitor(std::size_t threadCount)
       previousThreads_(threadCount + 1),
       currentThreads_(threadCount + 1),
       threadLoadPercent_(threadCount + 1, 0.0),
-      readBuffer_(kReadBufferSize, '\0') {
+      readBuffer_(std::max(kBaseStatBufferSize, threadCount * kBytesPerThreadStat + kBaseStatBufferSize), '\0') {
     if (threadCount == 0) {
         throw std::invalid_argument("CpuMonitor: thread count must be at least 1");
     }
@@ -151,12 +152,25 @@ bool CpuMonitor::sample() noexcept {
         return false;
     }
 
-    ssize_t bytesRead = ::read(fd, readBuffer_.data(), readBuffer_.size() - 1);
+    std::size_t totalBytesRead = 0;
+    while (totalBytesRead < readBuffer_.size() - 1) {
+        const ssize_t n = ::read(fd, readBuffer_.data() + totalBytesRead,
+                                 readBuffer_.size() - 1 - totalBytesRead);
+        if (n < 0) {
+            ::close(fd);
+            return false;
+        }
+        if (n == 0) {
+            break; // EOF
+        }
+        totalBytesRead += static_cast<std::size_t>(n);
+    }
     ::close(fd);
-    if (bytesRead <= 0) {
+
+    if (totalBytesRead == 0) {
         return false;
     }
-    readBuffer_[static_cast<std::size_t>(bytesRead)] = '\0';
+    readBuffer_[totalBytesRead] = '\0';
 
     std::size_t threadLinesFound = 0;
     char* cursor = readBuffer_.data();
