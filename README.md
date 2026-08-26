@@ -56,8 +56,9 @@ bazel test //:cpu_monitor_test
 
 # Also append a snapshot to monitor.log every 3 seconds:
 ./cpu_load_monitor -i 3 -o monitor.log
-# or with cores mode:
-./cpu_load_monitor -c -i 3 -o monitor.log
+
+# Specify custom file for anomaly logging (e.g. load > 100%):
+./cpu_load_monitor -i 1 -o monitor.log -a custom_anomalies.log
 ```
 
 Once running, the application accepts single-character commands on
